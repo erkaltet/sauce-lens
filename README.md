@@ -26,7 +26,10 @@ lalu klik tombol reload di `chrome://extensions`.
   atau **Cari di semua** untuk membuka engine default sekaligus.
 - **Klik ikon SauceLens** untuk popup:
   - tempel URL gambar publik, centang engine, klik **Cari sauce**; atau
-  - upload / seret & letakkan / paste (Ctrl+V) file gambar lokal.
+  - upload / seret & letakkan / paste (Ctrl+V) gambar sekali, centang
+    engine, klik **Cari sauce** — gambarnya **langsung di-upload**
+    SauceLens ke engine terpilih dan tab hasilnya dibuka, tanpa tempel
+    ulang. Status tiap engine tampil di halaman pencarian.
 - **Pengaturan** (klik kanan ikon → Options, atau tombol di popup):
   API key SauceNAO, engine default, dan buka tab di background atau tidak.
 
@@ -39,10 +42,24 @@ lalu klik tombol reload di `chrome://extensions`.
   server engine). Gambar dari situs yang mengunci gambarnya (blob:, butuh
   login, hotlink protection) bisa gagal di sebagian engine; upload file-nya
   lewat popup sebagai gantinya.
-- **File lokal** hanya bisa dicari langsung lewat API yang memang mendukung
-  upload: **trace.moe** (tanpa key) dan **SauceNAO** (butuh API key gratis
-  dari saucenao.com, isi di Pengaturan). Untuk engine lain, SauceLens
-  membuka halaman upload engine tersebut dan kamu upload manual di sana.
+- **Upload file/paste langsung** per engine:
+
+  | Engine | Upload langsung | Catatan |
+  | --- | --- | --- |
+  | SauceNAO | Ya | Form web tanpa key; API key opsional untuk hasil di halaman |
+  | Yandex Images | Ya | Upload lalu buka hasil `cbir_id` |
+  | Google Lens | Ya | Upload lalu buka hasil Lens (SafeSearch tetap berlaku) |
+  | IQDB | Ya | Hasil dibuka sebagai tab |
+  | ascii2d | Ya, dengan cadangan | Butuh token dari homepage; kalau kena Cloudflare, tombol cadangan meng-upload lewat form (gambar sudah terlampir) |
+  | TinEye | Ya, dengan cadangan | Kalau kena anti-bot, tombol cadangan meng-upload lewat form |
+  | trace.moe | Ya | API resmi, hasil tampil di halaman pencarian |
+  | Bing Visual | Belum | Endpoint upload-nya tidak terbukti bisa dipakai extension (menjawab 404/halaman generik saat diuji); SauceLens membuka Bing Images dan kamu tempel manual di sana |
+
+  Sebagian endpoint upload di atas tidak resmi dan bisa berubah atau
+  menampilkan captcha/anti-bot sewaktu-waktu. Kalau upload langsung
+  gagal, halaman pencarian menampilkan sebabnya dan tombol cadangan —
+  gambarnya sudah terlampir di tombol itu, jadi tetap tidak perlu
+  tempel ulang (kecuali Bing).
 - **Bing Visual** kadang menjawab "Can't use this link" untuk URL tertentu;
   itu dari sisi Bing. Coba engine lain atau upload manual di Bing Images.
 - **ascii2d dan SauceNAO** kadang menampilkan pemeriksaan anti-bot
@@ -60,7 +77,9 @@ lalu klik tombol reload di `chrome://extensions`.
   yang tidak ingin kamu kirim ke layanan tersebut.
 - API key SauceNAO disimpan hanya di `chrome.storage.local` browser ini.
 - Permission extension hanya `contextMenus` dan `storage`, plus akses
-  jaringan ke `api.trace.moe` dan `saucenao.com` untuk pencarian file.
+  jaringan ke domain engine yang di-upload langsung (`api.trace.moe`,
+  `saucenao.com`, `yandex.com`, `lens.google.com`, `www.google.com`,
+  `iqdb.org`, `ascii2d.net`, `tineye.com`).
 
 ## Pengembangan
 
@@ -73,7 +92,7 @@ tools/       script pembuat ikon
 Jalankan tes:
 
 ```bash
-node --test test/engines.test.mjs test/background.test.mjs
+node --test test/*.test.mjs
 ```
 
 Rilis dibuat otomatis oleh GitHub Actions setiap push tag `v*`:

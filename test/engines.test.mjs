@@ -71,11 +71,17 @@ test("manifest MV3 valid dan permission minimal", () => {
   );
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.name, "SauceLens");
-  assert.equal(manifest.version, "0.1.0");
+  assert.equal(manifest.version, "0.2.0");
   assert.deepEqual(manifest.permissions.sort(), ["contextMenus", "storage"]);
   assert.deepEqual(manifest.host_permissions.sort(), [
     "https://api.trace.moe/*",
+    "https://ascii2d.net/*",
+    "https://iqdb.org/*",
+    "https://lens.google.com/*",
     "https://saucenao.com/*",
+    "https://tineye.com/*",
+    "https://www.google.com/*",
+    "https://yandex.com/*",
   ]);
   assert.equal(manifest.background.service_worker, "background.js");
   assert.equal(manifest.action.default_popup, "popup.html");

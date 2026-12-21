@@ -1,10 +1,9 @@
-import { ENGINES, buildSearchUrl, engineById, isPublicHttpUrl, normalizeSettings } from "./engines.js";
-import { searchSauceNaoFile, searchTraceMoeFile } from "./api.js";
+import { ENGINES, buildSearchUrl, isPublicHttpUrl, normalizeSettings } from "./engines.js";
+import { savePending } from "./pending.js";
 
 const $ = (id) => document.getElementById(id);
 const enginesBox = $("engines");
 const msg = $("msg");
-const resultsBox = $("results");
 let settings = normalizeSettings(null);
 let pickedFile = null;
 
@@ -56,48 +55,6 @@ function setFile(file) {
   setMsg("");
 }
 
-function renderResults(results) {
-  resultsBox.innerHTML = "";
-  for (const r of results) {
-    const card = document.createElement("div");
-    card.className = "result";
-    if (r.thumbnail) {
-      const img = document.createElement("img");
-      img.src = r.thumbnail;
-      img.alt = "";
-      img.loading = "lazy";
-      card.append(img);
-    }
-    const body = document.createElement("div");
-    const sim = document.createElement("span");
-    sim.className = "sim";
-    sim.textContent = `${r.similarity}% `;
-    const engine = document.createElement("span");
-    engine.textContent = r.engine;
-    const title = document.createElement("div");
-    title.className = "title";
-    if (r.url) {
-      const a = document.createElement("a");
-      a.href = r.url;
-      a.target = "_blank";
-      a.rel = "noreferrer";
-      a.textContent = r.title;
-      title.append(a);
-    } else {
-      title.textContent = r.title;
-    }
-    body.append(sim, engine, title);
-    if (r.detail) {
-      const detail = document.createElement("div");
-      detail.className = "detail";
-      detail.textContent = r.detail;
-      body.append(detail);
-    }
-    card.append(body);
-    resultsBox.append(card);
-  }
-}
-
 async function openTabs(urls) {
   let first = true;
   for (const url of urls) {
@@ -112,42 +69,12 @@ async function searchByUrl(imageUrl, engineIds) {
 }
 
 async function searchByFile(file, engineIds) {
-  const jobs = [];
-  const notes = [];
-  for (const id of engineIds) {
-    const engine = engineById(id);
-    if (engine.fileApi === "tracemoe") {
-      jobs.push(searchTraceMoeFile(file));
-    } else if (engine.fileApi === "saucenao") {
-      if (settings.saucenaoApiKey) {
-        jobs.push(searchSauceNaoFile(file, settings.saucenaoApiKey));
-      } else {
-        notes.push("SauceNAO dilewati: API key belum diisi di Pengaturan.");
-      }
-    } else {
-      notes.push(`${engine.name} butuh URL publik; halaman upload-nya dibuka.`);
-      await openTabs([engine.uploadPage]);
-    }
-  }
-  if (!jobs.length) {
-    setMsg(notes.join(" ") || "Tidak ada engine yang bisa mencari file lokal.", true);
-    return;
-  }
-  setMsg("Mencari…");
-  const settled = await Promise.allSettled(jobs);
-  const results = [];
-  const errors = [];
-  for (const s of settled) {
-    if (s.status === "fulfilled") results.push(...s.value);
-    else errors.push(s.reason?.message || String(s.reason));
-  }
-  results.sort((a, b) => b.similarity - a.similarity);
-  renderResults(results);
-  const parts = [];
-  if (results.length) parts.push(`${results.length} hasil ditemukan.`);
-  else parts.push("Tidak ada hasil yang cocok.");
-  parts.push(...notes, ...errors);
-  setMsg(parts.join(" "), errors.length > 0 && !results.length);
+  // Serahkan file ke halaman search (tab biasa) supaya upload multi-engine
+  // tidak terpotong saat popup tertutup. Gambar langsung di-upload ke tiap
+  // engine terpilih di sana, tanpa tempel ulang.
+  await savePending({ file, engineIds, settings, createdAt: Date.now() });
+  await chrome.tabs.create({ url: chrome.runtime.getURL("search.html") });
+  setMsg("Membuka halaman pencarian…");
 }
 
 async function onSearch() {

@@ -21,7 +21,7 @@ jobs:
           node-version: "22"
 
       - name: Jalankan tes
-        run: node --test test/engines.test.mjs test/background.test.mjs
+        run: node --test test/*.test.mjs
 
       - name: Zip extension
         run: |
