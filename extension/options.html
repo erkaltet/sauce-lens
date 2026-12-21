@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <title>Pengaturan SauceLens</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="page">
+  <h1><img src="icons/icon48.png" alt=""> Pengaturan SauceLens</h1>
+  <p class="sub">Semua pengaturan disimpan lokal di browser ini (chrome.storage.local).</p>
+
+  <label class="field" for="apiKey">API key SauceNAO (opsional)</label>
+  <input id="apiKey" type="password" placeholder="Kosongkan kalau tidak punya" autocomplete="off">
+  <p class="note">
+    Dibutuhkan hanya untuk mencari <em>file lokal</em> lewat SauceNAO.
+    Pencarian pakai URL gambar tetap jalan tanpa key.
+    Key gratis bisa dibuat setelah daftar di
+    <a href="https://saucenao.com/user.php" target="_blank" rel="noreferrer">saucenao.com</a>.
+  </p>
+
+  <label class="field">Engine default</label>
+  <p class="note">Dipakai untuk menu “Cari di semua” dan centang awal di popup.</p>
+  <div id="engines" class="engines"></div>
+
+  <label class="field">
+    <input id="openInBackground" type="checkbox">
+    Buka tab hasil di background
+  </label>
+
+  <button id="save" class="primary">Simpan</button>
+  <div id="msg" class="msg" role="status"></div>
+
+  <script type="module" src="options.js"></script>
+</body>
+</html>
