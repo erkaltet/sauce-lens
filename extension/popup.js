@@ -1,4 +1,5 @@
 import { ENGINES, buildSearchUrl, isPublicHttpUrl, normalizeSettings } from "./engines.js";
+import { neededOrigins, requestOrigins } from "./permissions.js";
 import { savePending } from "./pending.js";
 
 const $ = (id) => document.getElementById(id);
@@ -88,6 +89,11 @@ async function onSearch() {
   button.disabled = true;
   try {
     if (pickedFile) {
+      // Minta izin host engine fetch (Yandex/ascii2d/trace.moe/API
+      // SauceNAO) selagi masih dalam klik user ini. Bila ditolak,
+      // halaman pencarian menampilkan instruksi izin per engine;
+      // engine form POST tetap jalan tanpa izin.
+      await requestOrigins(neededOrigins(engineIds, settings));
       await searchByFile(pickedFile, engineIds);
     } else if (isPublicHttpUrl(imageUrl)) {
       await searchByUrl(imageUrl, engineIds);

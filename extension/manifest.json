@@ -14,16 +14,6 @@
     "type": "module"
   },
   "description": "Cari sauce gambar pakai banyak engine sekaligus: SauceNAO, Yandex, Bing, TinEye, IQDB, ascii2d, trace.moe, dan Google Lens.",
-  "host_permissions": [
-    "https://api.trace.moe/*",
-    "https://saucenao.com/*",
-    "https://yandex.com/*",
-    "https://lens.google.com/*",
-    "https://www.google.com/*",
-    "https://iqdb.org/*",
-    "https://ascii2d.net/*",
-    "https://tineye.com/*"
-  ],
   "icons": {
     "128": "icons/icon128.png",
     "16": "icons/icon16.png",
@@ -37,5 +27,11 @@
     "contextMenus",
     "storage"
   ],
-  "version": "0.2.0"
+  "version": "0.2.1",
+  "optional_host_permissions": [
+    "https://api.trace.moe/*",
+    "https://saucenao.com/*",
+    "https://yandex.com/*",
+    "https://ascii2d.net/*"
+  ]
 }

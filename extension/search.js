@@ -1,7 +1,12 @@
-// Halaman pencarian file: gambar yang ditempel/dipilih di popup langsung
-// di-upload ke tiap engine terpilih dan tab hasilnya dibuka, tanpa tempel
-// ulang. Berjalan sebagai tab biasa (bukan popup) supaya proses upload
-// multi-engine tidak terpotong saat tab hasil dibuka.
+// Halaman pencarian file (v0.2.1, form-POST-first).
+//
+// Engine HTML (SauceNAO tanpa key, IQDB, TinEye, Google Lens) di-upload
+// lewat form POST navigasi browser dengan file sudah terlampir: tidak
+// kena CORS, tidak butuh izin host, captcha bisa diselesaikan di tab
+// hasil. Engine yang memang harus fetch (Yandex JSON, token ascii2d,
+// API trace.moe/SauceNAO) memeriksa izin host opsional dulu; bila belum
+// ter-grant, barisnya menampilkan instruksi izin + tombol izinkan &
+// coba lagi, bukan error "Failed to fetch" yang tidak jelas.
 
 import { engineById, normalizeSettings } from "./engines.js";
 import {
@@ -11,15 +16,21 @@ import {
   buildYandexResultUrl,
   extractAscii2dToken,
   looksLikeBotCheck,
-  prepareResultHtml,
   fileNameFor,
 } from "./upload.js";
+import {
+  originsForEngine,
+  hasOrigins,
+  requestOrigins,
+  permissionInstruction,
+} from "./permissions.js";
 import { searchSauceNaoFile, searchTraceMoeFile } from "./api.js";
 import { takePending } from "./pending.js";
 
 const $ = (id) => document.getElementById(id);
 let settings = normalizeSettings(null);
 let firstTabOpened = false;
+const pendingForms = []; // form siap submit untuk tombol "upload semua"
 
 function statusRow(engine) {
   const row = document.createElement("div");
@@ -91,14 +102,15 @@ function renderApiResults(results) {
   }
 }
 
-// Tombol cadangan: form POST sungguhan dengan file sudah terlampir.
-// Klik user = gesture, jadi tab hasil tidak diblokir popup blocker dan
-// captcha/anti-bot bisa diselesaikan di tab itu. Tanpa tempel ulang.
-function addFormFallback(row, engine, file, extraFields = {}, label) {
+// Form POST sungguhan dengan file sudah terlampir. Ini jalur utama
+// engine HTML, bukan cadangan: klik tombol = tab hasil engine itu,
+// tanpa tempel ulang dan tanpa izin host.
+function makeUploadForm(engine, file, extraFields = {}) {
   const spec = uploadSpec(engine.id);
   const form = document.createElement("form");
   form.method = "POST";
-  form.action = spec.action;
+  form.action =
+    engine.id === "lens" ? `${spec.action}?stcs=${Date.now()}` : spec.action;
   form.enctype = "multipart/form-data";
   form.target = "_blank";
   form.style.display = "inline";
@@ -119,139 +131,191 @@ function addFormFallback(row, engine, file, extraFields = {}, label) {
   const button = document.createElement("button");
   button.type = "submit";
   button.className = "ghost";
-  button.textContent = label || `Upload ke ${engine.name} (klik)`;
+  button.textContent = `Upload ke ${engine.name} — gambar sudah terlampir`;
   form.append(fileInput, button);
-  row.action.append(form);
+  return form;
 }
 
-function addOpenFallback(row, url, label) {
+function addFormButton(row, engine, file, extraFields = {}) {
+  const form = makeUploadForm(engine, file, extraFields);
+  row.action.append(form);
+  pendingForms.push(form);
+  updateUploadAllButton();
+  return form;
+}
+
+function addOpenButton(row, url, label) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "ghost";
   button.textContent = label;
   button.addEventListener("click", () => openResultTab(url));
   row.action.append(button);
+  return button;
 }
 
-async function fetchUpload(engine, file, extraFields = {}) {
-  const spec = uploadSpec(engine.id);
-  let action = spec.action;
-  if (engine.id === "lens") action += `?stcs=${Date.now()}`;
-  const res = await fetch(action, {
-    method: "POST",
-    body: buildUploadForm(engine.id, file, extraFields),
-    credentials: "include",
+// Tombol "izinkan & coba lagi": chrome.permissions.request harus dalam
+// klik user, jadi retry-nya menempel di tombol ini.
+function addPermissionRetry(row, engine, file, retry) {
+  const origins = originsForEngine(engine.id, settings);
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "ghost";
+  button.textContent = `Izinkan akses ${engine.name} & coba lagi`;
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    const granted = await requestOrigins(origins);
+    if (!granted) {
+      row.set(`izin ditolak — ${permissionInstruction(origins)}`, true);
+      button.disabled = false;
+      return;
+    }
+    row.action.innerHTML = "";
+    await retry();
   });
-  return res;
+  row.action.append(button);
 }
 
-async function runFetchHtml(engine, file, row) {
-  const spec = uploadSpec(engine.id);
-  const res = await fetchUpload(engine, file);
-  const html = await res.text();
-  if (!res.ok || looksLikeBotCheck(html)) {
-    throw new Error(
-      looksLikeBotCheck(html)
-        ? "kena pemeriksaan anti-bot"
-        : `menjawab HTTP ${res.status}`
-    );
-  }
-  const blob = new Blob([prepareResultHtml(html, spec.baseUrl)], {
-    type: "text/html",
+function updateUploadAllButton() {
+  const box = $("uploadAll");
+  if (!box) return;
+  box.innerHTML = "";
+  if (pendingForms.length < 2) return;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "primary";
+  button.textContent = `Upload ke ${pendingForms.length} engine form sekaligus`;
+  button.addEventListener("click", () => {
+    // Satu klik user mencoba submit semua form. Browser bisa memblokir
+    // sebagian tab; tombol per engine tetap ada untuk yang terblokir.
+    for (const form of pendingForms) form.requestSubmit();
   });
-  await openResultTab(URL.createObjectURL(blob));
-  row.set("berhasil — tab hasil dibuka");
-}
-
-async function runFetchRedirect(engine, file, row) {
-  const spec = uploadSpec(engine.id);
-  const res = await fetchUpload(engine, file);
-  const html = res.ok ? "" : await res.text().catch(() => "");
-  if (spec.resultUrlPattern.test(res.url)) {
-    await openResultTab(res.url);
-    row.set("berhasil — tab hasil dibuka");
-    return;
-  }
-  throw new Error(
-    looksLikeBotCheck(html)
-      ? "kena pemeriksaan anti-bot"
-      : `tidak diarahkan ke halaman hasil (HTTP ${res.status})`
-  );
+  const note = document.createElement("p");
+  note.className = "note";
+  note.textContent =
+    "Kalau ada tab yang tidak terbuka (diblokir browser), klik tombol upload di baris engine itu — gambarnya sudah terlampir, tidak perlu tempel ulang.";
+  box.append(button, note);
 }
 
 async function runYandex(engine, file, row) {
-  const res = await fetchUpload(engine, file);
-  if (!res.ok) throw new Error(`menjawab HTTP ${res.status}`);
-  const parsed = parseYandexUpload(await res.json());
-  if (!parsed) throw new Error("respons Yandex tidak berisi cbir_id");
-  await openResultTab(buildYandexResultUrl(parsed.cbirId, parsed.originalImageUrl));
-  row.set("berhasil — tab hasil dibuka");
+  const spec = uploadSpec(engine.id);
+  const origins = originsForEngine(engine.id, settings);
+  if (!(await hasOrigins(origins))) {
+    row.set(permissionInstruction(origins), true);
+    addPermissionRetry(row, engine, file, () => runYandex(engine, file, row));
+    return;
+  }
+  row.set("mengupload…");
+  try {
+    const res = await fetch(spec.action, {
+      method: "POST",
+      body: buildUploadForm(engine.id, file),
+      credentials: "include",
+    });
+    if (!res.ok) throw new Error(`Yandex menjawab HTTP ${res.status}`);
+    const parsed = parseYandexUpload(await res.json());
+    if (!parsed) throw new Error("respons Yandex tidak berisi cbir_id");
+    await openResultTab(buildYandexResultUrl(parsed.cbirId, parsed.originalImageUrl));
+    row.set("berhasil — tab hasil dibuka");
+  } catch (err) {
+    // Jangan pernah menavigasi ke endpoint JSON sebagai fallback.
+    row.set(
+      `upload gagal: ${err.message || err}. Coba lagi, atau buka Yandex Images dan tempel gambarnya manual di sana.`,
+      true
+    );
+    addPermissionRetry(row, engine, file, () => runYandex(engine, file, row));
+    addOpenButton(row, spec.uploadPage, "Buka Yandex Images (tempel manual)");
+  }
 }
 
 async function runAscii2d(engine, file, row) {
   const spec = uploadSpec(engine.id);
-  let token = null;
-  try {
-    const home = await fetch(spec.homeUrl, { credentials: "include" });
-    token = extractAscii2dToken(await home.text());
-  } catch {
-    token = null;
-  }
-  if (!token) {
-    row.set("gagal mengambil token ascii2d", true);
-    addOpenFallback(row, spec.homeUrl, "Buka ascii2d (upload manual)");
+  const origins = originsForEngine(engine.id, settings);
+  if (!(await hasOrigins(origins))) {
+    row.set(
+      `token ascii2d belum bisa diambil: ${permissionInstruction(origins)}`,
+      true
+    );
+    addPermissionRetry(row, engine, file, () => runAscii2d(engine, file, row));
     return;
   }
-  const extra = { utf8: "✓", authenticity_token: token };
+  row.set("mengambil token ascii2d…");
+  let token = null;
+  let failure = "";
   try {
-    const res = await fetchUpload(engine, file, extra);
-    const html = res.ok ? "" : await res.text().catch(() => "");
-    if (res.ok && /ascii2d\.net\/search\/(color|bovw)\//.test(res.url)) {
-      await openResultTab(res.url);
-      row.set("berhasil — tab hasil dibuka");
+    const home = await fetch(spec.homeUrl, { credentials: "include" });
+    const html = await home.text();
+    if (!home.ok || looksLikeBotCheck(html)) {
+      failure = `ascii2d menjawab HTTP ${home.status} (pemeriksaan anti-bot Cloudflare)`;
+    } else {
+      token = extractAscii2dToken(html);
+      if (!token) failure = "token tidak ditemukan di halaman ascii2d";
+    }
+  } catch (err) {
+    failure = `gagal menghubungi ascii2d (${err.message || err})`;
+  }
+  if (!token) {
+    row.set(
+      `${failure}. Buka ascii2d sekali untuk melewati pemeriksaannya, lalu klik coba lagi — gambar tetap terlampir di sini, tidak perlu tempel ulang.`,
+      true
+    );
+    addOpenButton(row, spec.homeUrl, "Buka ascii2d");
+    addPermissionRetry(row, engine, file, () => runAscii2d(engine, file, row));
+    return;
+  }
+  row.set("siap — klik tombol upload, gambar sudah terlampir");
+  addFormButton(row, engine, file, { utf8: "✓", authenticity_token: token });
+}
+
+async function runApi(engine, file, row) {
+  const origins = originsForEngine(engine.id, settings);
+  if (!(await hasOrigins(origins))) {
+    if (engine.id === "saucenao") {
+      // Tanpa izin API pun form web SauceNAO tetap jalan tanpa key.
+      row.set("izin API belum diberikan — pakai upload form SauceNAO saja");
+      addFormButton(row, engine, file);
       return;
     }
-    throw new Error(
-      looksLikeBotCheck(html)
-        ? "kena pemeriksaan anti-bot Cloudflare"
-        : `menjawab HTTP ${res.status}`
-    );
+    row.set(permissionInstruction(origins), true);
+    addPermissionRetry(row, engine, file, () => runApi(engine, file, row));
+    return;
+  }
+  row.set("mengupload…");
+  try {
+    const results =
+      engine.id === "tracemoe"
+        ? await searchTraceMoeFile(file)
+        : await searchSauceNaoFile(file, settings.saucenaoApiKey);
+    renderApiResults(results);
+    row.set(results.length ? `${results.length} hasil di bawah` : "tidak ada hasil cocok");
   } catch (err) {
-    row.set(`upload langsung gagal: ${err.message}`, true);
-    addFormFallback(row, engine, file, extra, "Upload ke ascii2d (klik)");
+    row.set(`upload gagal: ${err.message || err}`, true);
+    if (engine.id === "saucenao") addFormButton(row, engine, file);
+    else addPermissionRetry(row, engine, file, () => runApi(engine, file, row));
   }
 }
 
 async function runEngine(engine, file) {
   const row = statusRow(engine);
   const spec = uploadSpec(engine.id);
-  row.set("mengupload…");
   try {
-    if (engine.id === "tracemoe") {
-      const results = await searchTraceMoeFile(file);
-      renderApiResults(results);
-      row.set(results.length ? `${results.length} hasil di bawah` : "tidak ada hasil cocok");
-    } else if (engine.id === "saucenao" && settings.saucenaoApiKey) {
-      const results = await searchSauceNaoFile(file, settings.saucenaoApiKey);
-      renderApiResults(results);
-      row.set(results.length ? `${results.length} hasil di bawah` : "tidak ada hasil cocok");
+    if (engine.id === "tracemoe" || (engine.id === "saucenao" && settings.saucenaoApiKey)) {
+      await runApi(engine, file, row);
     } else if (!spec || spec.strategy === "fallback") {
       row.set(spec ? spec.reason : "engine tidak mendukung upload file", true);
       if (spec?.uploadPage) {
-        addOpenFallback(row, spec.uploadPage, `Buka ${engine.name} (tempel manual)`);
+        addOpenButton(row, spec.uploadPage, `Buka ${engine.name} (tempel manual)`);
       }
+    } else if (spec.strategy === "form-post") {
+      row.set("siap — klik tombol upload, gambar sudah terlampir");
+      addFormButton(row, engine, file);
     } else if (spec.strategy === "yandex-json") {
       await runYandex(engine, file, row);
-    } else if (spec.strategy === "ascii2d") {
+    } else if (spec.strategy === "ascii2d-token-form") {
       await runAscii2d(engine, file, row);
-    } else if (spec.strategy === "fetch-html") {
-      await runFetchHtml(engine, file, row);
-    } else if (spec.strategy === "fetch-redirect") {
-      await runFetchRedirect(engine, file, row);
     }
   } catch (err) {
-    row.set(`upload langsung gagal: ${err.message || err}`, true);
-    if (spec?.fileField) addFormFallback(row, engine, file);
+    row.set(`gagal: ${err.message || err}`, true);
   }
 }
 
@@ -269,15 +333,11 @@ async function init() {
   preview.alt = "Gambar yang dicari";
   preview.className = "preview";
   $("preview").append(preview);
-  const engines = (pending.engineIds || [])
-    .map(engineById)
-    .filter(Boolean);
-  $("sub").textContent = `Meng-upload ${fileNameFor(file)} ke ${engines.length} engine…`;
-  // Berurutan supaya tab hasil tidak berebut fokus dan status terbaca.
+  const engines = (pending.engineIds || []).map(engineById).filter(Boolean);
+  $("sub").textContent = `Gambar ${fileNameFor(file)} siap dicari di ${engines.length} engine.`;
   for (const engine of engines) {
     await runEngine(engine, file);
   }
-  $("sub").textContent = "Selesai. Hasil tiap engine ada di tab masing-masing / di bawah.";
 }
 
 init();

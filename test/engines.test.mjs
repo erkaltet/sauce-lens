@@ -71,16 +71,15 @@ test("manifest MV3 valid dan permission minimal", () => {
   );
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.name, "SauceLens");
-  assert.equal(manifest.version, "0.2.0");
+  assert.equal(manifest.version, "0.2.1");
   assert.deepEqual(manifest.permissions.sort(), ["contextMenus", "storage"]);
-  assert.deepEqual(manifest.host_permissions.sort(), [
+  // v0.2.1: tidak ada host_permissions wajib. Engine form POST tidak
+  // butuh izin host; engine fetch memakai optional yang diminta saat klik.
+  assert.equal(manifest.host_permissions, undefined);
+  assert.deepEqual(manifest.optional_host_permissions.sort(), [
     "https://api.trace.moe/*",
     "https://ascii2d.net/*",
-    "https://iqdb.org/*",
-    "https://lens.google.com/*",
     "https://saucenao.com/*",
-    "https://tineye.com/*",
-    "https://www.google.com/*",
     "https://yandex.com/*",
   ]);
   assert.equal(manifest.background.service_worker, "background.js");

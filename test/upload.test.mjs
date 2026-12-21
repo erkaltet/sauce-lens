@@ -7,7 +7,7 @@ import {
   buildYandexResultUrl,
   extractAscii2dToken,
   looksLikeBotCheck,
-  prepareResultHtml,
+  isFormPostEngine,
   fileNameFor,
 } from "../extension/upload.js";
 import { ENGINE_IDS } from "../extension/engines.js";
@@ -27,6 +27,19 @@ test("semua engine punya strategi upload yang jelas", () => {
   }
   // Bing jujur fallback: endpoint upload-nya tidak terbukti.
   assert.equal(UPLOAD_SPECS.bing.strategy, "fallback");
+});
+
+test("v0.2.1 form-POST-first untuk engine HTML, Yandex tetap JSON fetch", () => {
+  for (const id of ["saucenao", "iqdb", "tineye", "lens"]) {
+    assert.equal(UPLOAD_SPECS[id].strategy, "form-post", id);
+    assert.equal(isFormPostEngine(id), true, id);
+    // Action form tidak boleh endpoint JSON.
+    assert.ok(!UPLOAD_SPECS[id].action.includes("format=json"), id);
+  }
+  assert.equal(UPLOAD_SPECS.yandex.strategy, "yandex-json");
+  assert.equal(isFormPostEngine("yandex"), false);
+  assert.equal(UPLOAD_SPECS.ascii2d.strategy, "ascii2d-token-form");
+  assert.equal(UPLOAD_SPECS.tracemoe.strategy, "api");
 });
 
 test("form upload berisi field file yang benar per engine", () => {
@@ -96,15 +109,15 @@ test("deteksi halaman anti-bot", () => {
   assert.equal(looksLikeBotCheck("<title>Search results</title>"), false);
 });
 
-test("HTML hasil dibersihkan dan diberi base", () => {
-  const html =
-    '<html><head><title>Hasil</title><script>alert(1)</script></head>' +
-    '<body><a href="/x" onclick="evil()">x</a>' +
-    '<a href="javascript:evil()">y</a><img src="thumb.jpg"></body></html>';
-  const out = prepareResultHtml(html, "https://iqdb.org/");
-  assert.ok(!out.includes("<script"));
-  assert.ok(!out.includes("onclick"));
-  assert.ok(!out.includes("javascript:"));
-  assert.ok(out.includes('<base href="https://iqdb.org/">'));
-  assert.ok(out.includes('src="thumb.jpg"'));
+test("URL hasil Yandex format cbir lengkap", () => {
+  const url = buildYandexResultUrl(
+    "1879261/abc",
+    "https://avatars.mds.yandex.net/get-images-cbir/1879261/abc/orig"
+  );
+  assert.equal(
+    url,
+    "https://yandex.com/images/search?rpt=imageview" +
+      "&url=https%3A%2F%2Favatars.mds.yandex.net%2Fget-images-cbir%2F1879261%2Fabc%2Forig" +
+      "&cbir_id=1879261%2Fabc&cbir_page=search-by-image"
+  );
 });

@@ -1,31 +1,38 @@
-// Spesifikasi upload file langsung per engine (v0.2.0).
-// Endpoint diverifikasi dengan tes POST nyata dari VM memakai gambar netral
-// (21 Des 2026):
-// - IQDB: POST file -> 200 HTML hasil. Terbukti.
-// - SauceNAO form web: POST file ke search.php -> 200 HTML hasil, tanpa key.
-//   Terbukti. (API dengan key tetap dipakai bila key terisi.)
-// - Yandex: POST upfile format=json -> JSON berisi cbirId. Terbukti.
-// - Google Lens: POST encoded_image -> 302 ke google.com/search hasil.
-//   Terbukti.
-// - ascii2d: form butuh authenticity_token dari homepage; POST dari IP VM
-//   kena Cloudflare 403 "Just a moment". Form navigation di browser user
-//   adalah fallback-nya (gambar sudah terlampir, tidak tempel ulang).
-// - TinEye: POST image; dari IP VM 403 bot-check "Please wait a moment".
-//   Form navigation di browser user adalah fallback-nya.
-// - Bing: endpoint upload yang dikenal menjawab 404 / halaman generik,
-//   tidak terbukti. Fallback jujur: buka Bing Images, tempel manual.
-// - trace.moe: API resmi, sudah jalan sejak v0.1.
+// Spesifikasi upload file langsung per engine (v0.2.1, form-POST-first).
+//
+// v0.2.0 memakai fetch() dari halaman extension untuk semua engine dan
+// gagal "Failed to fetch" di Chrome user (izin host belum ter-grant
+// setelah update / site access terbatas), walau endpoint yang sama
+// terbukti jalan via curl dari VM. v0.2.1 membalik urutannya:
+// - Engine HTML (SauceNAO, IQDB, TinEye, Google Lens): form POST
+//   sungguhan target _blank dengan file terlampir. Navigasi browser
+//   tidak kena CORS dan tidak butuh izin host.
+// - Yandex: form POST ke images/search?rpt=imageview (tanpa format=json)
+//   diuji dari VM dan hanya mengembalikan halaman cbir-landing kosong
+//   (cbirId kosong, status loading), bukan hasil. Jadi Yandex wajib
+//   fetch endpoint JSON lalu parse cbirId. Form fallback TIDAK BOLEH
+//   menavigasi ke endpoint JSON — user akan mendarat di JSON mentah
+//   (terbukti di Chrome Fide). Bila izin host ditolak, tampilkan
+//   instruksi izin, bukan tombol ke JSON.
+// - ascii2d: form butuh authenticity_token dari homepage. Token diambil
+//   via fetch (butuh izin host ascii2d.net), lalu upload-nya sendiri
+//   lewat form POST navigasi supaya Cloudflare bisa diselesaikan di
+//   tab hasil. Tanpa token form akan ditolak, jadi tidak ada tombol
+//   form tanpa token.
+// - trace.moe / SauceNAO-API: fetch API resmi (butuh izin host).
+// - Bing: endpoint upload tidak terbukti (404/halaman generik).
+//   Fallback jujur: buka Bing Images, tempel manual di sana.
 
 export const UPLOAD_SPECS = {
   saucenao: {
-    strategy: "fetch-html",
+    strategy: "form-post",
     action: "https://saucenao.com/search.php",
     fileField: "file",
     extraFields: { url: "" },
-    baseUrl: "https://saucenao.com/",
   },
   yandex: {
     strategy: "yandex-json",
+    // Hanya untuk fetch(); jangan pernah dipakai sebagai action form.
     action:
       "https://yandex.com/images/search?rpt=imageview&format=json&request=" +
       encodeURIComponent(
@@ -33,6 +40,7 @@ export const UPLOAD_SPECS = {
       ),
     fileField: "upfile",
     extraFields: {},
+    uploadPage: "https://yandex.com/images/",
   },
   bing: {
     strategy: "fallback",
@@ -41,38 +49,40 @@ export const UPLOAD_SPECS = {
       "Bing tidak punya endpoint upload yang terbukti bisa dipakai extension; buka Bing Images lalu tempel gambarnya manual di sana.",
   },
   tineye: {
-    strategy: "fetch-redirect",
+    strategy: "form-post",
     action: "https://tineye.com/search",
     fileField: "image",
     extraFields: {},
-    resultUrlPattern: /^https:\/\/tineye\.com\/search\/[A-Za-z0-9]+/,
   },
   iqdb: {
-    strategy: "fetch-html",
+    strategy: "form-post",
     action: "https://iqdb.org/",
     fileField: "file",
     extraFields: {},
-    baseUrl: "https://iqdb.org/",
   },
   ascii2d: {
-    strategy: "ascii2d",
+    strategy: "ascii2d-token-form",
     action: "https://ascii2d.net/search/file",
     fileField: "file",
     homeUrl: "https://ascii2d.net/",
   },
   tracemoe: { strategy: "api" },
   lens: {
-    strategy: "fetch-redirect",
+    strategy: "form-post",
     // stcs ditambahkan saat runtime di search.js
     action: "https://lens.google.com/upload",
     fileField: "encoded_image",
     extraFields: {},
-    resultUrlPattern: /^https:\/\/www\.google\.com\/search\?/,
   },
 };
 
 export function uploadSpec(engineId) {
   return UPLOAD_SPECS[engineId] || null;
+}
+
+// Engine yang upload-nya berupa form POST navigasi (tanpa fetch/izin host).
+export function isFormPostEngine(engineId) {
+  return uploadSpec(engineId)?.strategy === "form-post";
 }
 
 const EXT_BY_TYPE = {
@@ -116,12 +126,10 @@ export function parseYandexUpload(data) {
 }
 
 export function buildYandexResultUrl(cbirId, originalImageUrl) {
-  const q = new URLSearchParams({
-    rpt: "imageview",
-    cbir_id: cbirId,
-    cbir_page: "search-by-image",
-  });
+  const q = new URLSearchParams({ rpt: "imageview" });
   if (originalImageUrl) q.set("url", originalImageUrl);
+  q.set("cbir_id", cbirId);
+  q.set("cbir_page", "search-by-image");
   return `https://yandex.com/images/search?${q.toString()}`;
 }
 
@@ -137,23 +145,4 @@ export function looksLikeBotCheck(html) {
   return /just a moment|please wait a moment|attention required|checking your browser/i.test(
     String(html).slice(0, 20000)
   );
-}
-
-// Siapkan HTML hasil engine untuk dibuka sebagai tab blob: buang script/
-// iframe/object dan pasang <base> supaya link & gambar relatif tetap jalan.
-export function prepareResultHtml(html, baseUrl) {
-  let out = String(html)
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, "")
-    .replace(/<iframe\b[^>]*>[\s\S]*?<\/iframe\s*>/gi, "")
-    .replace(/<(object|embed)\b[^>]*>/gi, "")
-    .replace(/\son\w+="[^"]*"/gi, "")
-    .replace(/\son\w+='[^']*'/gi, "")
-    .replace(/(href|src)\s*=\s*(["'])\s*javascript:[^"']*\2/gi, "$1=$2#$2");
-  const base = `<base href="${baseUrl}">`;
-  if (/<head[^>]*>/i.test(out)) {
-    out = out.replace(/<head[^>]*>/i, (m) => m + base);
-  } else {
-    out = base + out;
-  }
-  return out;
 }
